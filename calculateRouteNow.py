@@ -5,7 +5,7 @@ import os
 from time import sleep
 from peewee import *
 
-for var in ["TOMTOM_KEY","ORIGIN","DESTINATION", "COUNTRY"]:
+for var in ["TOMTOM_KEY","ORIGINS","DESTINATIONS", "COUNTRY"]:
     os.environ.pop(var, None)
 
 env_path = find_dotenv()
@@ -14,22 +14,20 @@ if not env_path:
 load_dotenv(env_path, override=True)
 
 #Define starting and ending places in the same country
-origin = os.getenv("ORIGIN")  
-destination = os.getenv("DESTINATION")  
+origins = os.getenv("ORIGINS").split(";")
+destinations = os.getenv("DESTINATIONS").split(";")
 country = os.getenv("COUNTRY") 
 
 # API Key of Tomtom API
 key = os.getenv("TOMTOM_KEY")        # API Key
 
+
 #Requesting Geocode of locations - format will be [(lat,lon),(lat,lon),...]
-geocodesInterests = []
-
-#Tomtom API to get Geocode from natural unstructured prompts
-baseUrl = "https://api.tomtom.com/search/2/geocode/"
-
-for place in [origin,destination]:
+def geoCodeFromName(name, country, key):
+    #Tomtom API to get Geocode from natural unstructured prompts
+    baseUrl = "https://api.tomtom.com/search/2/geocode/"
     requestParams = (
-        urlparse.quote(place) + ".json?" +
+        urlparse.quote(name) + ".json?" +
         "countrySet=" + urlparse.quote(country)
     )
     requestUrl = baseUrl + requestParams + "&key=" + key
@@ -43,17 +41,31 @@ for place in [origin,destination]:
         if len(jsonResult['results']) > 0 :
             #matchConfidence is an attribute that should give the best result
             bestResult = max(jsonResult['results'], key=lambda res: res["matchConfidence"]["score"])
-            latitude = bestResult['position']['lat']
-            longitude = bestResult['position']['lon']
-            geocodesInterests.append((latitude, longitude))
-            print("Best results : " + str(latitude) + " , " + str(longitude))
-            
+            return (bestResult['position']['lat'],bestResult['position']['lon'])
+            print("Best results : " + str(bestResult['position']['lat']) + " , " + str(bestResult['position']['lon']))      
         else:
             print("Not found : "+place)
+            return (0,0)
     else:
         print("Unexpected response : " + str(response.status_code))
-
+        return (0,0)
     sleep(0.05) #Wait a little before querying again otherwise might result in HTTP 429
+    
+geoCodeOrigins = []
+geoCodeDestinations = []
+if isinstance(origins, list):
+    for place in origins:
+        geoCodeOrigins.append(geoCodeFromName(place, country, key))
+else:
+    geoCodeOrigins.append(geoCodeFromName(origins, country, key))
+    origins = [origins]
+if isinstance(destinations, list):
+    for place in destinations:
+        geoCodeDestinations.append(geoCodeFromName(place, country, key))
+else: 
+    geoCodeDestinations.append(geoCodeFromName(destinations, country, key))
+    destinations = [destinations]
+
 
 def get_response(baseUrl, params):
     response = requests.get(baseUrl,params=params)
@@ -69,20 +81,30 @@ def get_response(baseUrl, params):
     return jsonResult['routes'][0]['summary']
 
 baseUrl = "https://api.tomtom.com/routing/1/calculateRoute/"
-#Add positions and json
-baseUrlOriginToDestination = baseUrl +str(geocodesInterests[0][0])+","+str(geocodesInterests[0][1])+":"+str(geocodesInterests[1][0])+","+str(geocodesInterests[1][1])+"/json?"
-baseUrlReverseTravel = baseUrl +str(geocodesInterests[1][0])+","+str(geocodesInterests[1][1])+":"+str(geocodesInterests[0][0])+","+str(geocodesInterests[0][1])+"/json?"
 #Prepare GET parameters
 requestParams = {"key":key}
+aToBs = []
+bToAs = []
+#Add positions and json
+for departure in geoCodeOrigins:
+    for place in geoCodeDestinations: 
+        baseUrlOriginToDestination = baseUrl +str(departure[0])+","+str(departure[1])+":"+str(place[0])+","+str(place[1])+"/json?"
+        baseUrlReverseTravel = baseUrl +str(place[0])+","+str(place[1])+":"+str(departure[0])+","+str(departure[1])+"/json?"
+        #FROM B TO A
+        tmp = get_response(baseUrlReverseTravel, requestParams)
+        tmp['destination'] = destinations[geoCodeDestinations.index(place)]
+        tmp['origin'] = origins[geoCodeOrigins.index(departure)]
+        print("From "+ tmp['origin'] + " to "+tmp['destination']+" :")
+        print(tmp)
+        aToBs.append(tmp)
+        #FROM B TO A
+        tmp = get_response(baseUrlReverseTravel, requestParams)
+        tmp['origin'] = destinations[geoCodeDestinations.index(place)]
+        tmp['destination'] = origins[geoCodeOrigins.index(departure)]
+        print("From "+ tmp['origin'] + " to "+tmp['destination']+" :")
+        print(tmp)
+        bToAs.append(tmp)
 
-#FROM A TO B
-print("From "+origin+ " to "+destination+" :")
-aToB = get_response(baseUrlOriginToDestination, requestParams)
-print(aToB)
-#FROM B TO A
-print("From "+destination+ " to "+origin+" :")
-bToA = get_response(baseUrlReverseTravel, requestParams)
-print(bToA)
 
 ##This will create a Sqlite DB with a simple schema if needed and put result data in it
 
@@ -104,10 +126,8 @@ class TravelHist(BaseModel):
 
 sqlite_db.connect()
 sqlite_db.create_tables([TravelHist])
-TravelHist.insert(origin=origin, destination=destination, departureTime=aToB['departureTime'],
-                  arrivalTime=aToB['arrivalTime'],travelTimeMins=aToB['travelTimeInSeconds']/60,delayTimeMins=aToB['trafficDelayInSeconds'],
-                 routeLengthKm=aToB['lengthInMeters']/1000).execute()
-TravelHist.insert(origin=destination, destination=origin, departureTime=bToA['departureTime'],
-                  arrivalTime=bToA['arrivalTime'],travelTimeMins=bToA['travelTimeInSeconds']/60,delayTimeMins=bToA['trafficDelayInSeconds'],
-                 routeLengthKm=bToA['lengthInMeters']/1000).execute()
+for travel in aToBs+bToAs:
+    TravelHist.insert(origin=travel['origin'], destination=travel['destination'], departureTime=travel['departureTime'],
+                      arrivalTime=travel['arrivalTime'],travelTimeMins=travel['travelTimeInSeconds']/60,delayTimeMins=travel['trafficDelayInSeconds'],
+                     routeLengthKm=travel['lengthInMeters']/1000).execute()
 sqlite_db.close()
