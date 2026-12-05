@@ -48,6 +48,8 @@
         <option value="10min">10 minutes</option>
         <option value="1hour" selected>1 hour</option>
         <option value="1day">1 day</option>
+        <option value="1week">Day of week (Mon-Sun)</option>
+        <option value="1month">1 month</option>
       </select>
     </fieldset>
     <button id="applyBtn" type="button">Apply filters</button>
@@ -146,7 +148,7 @@
     async function refresh() {
       const samples = await (await fetch("/api/samples?" + buildQuery())).json();
       const gran = document.getElementById("granSelect").value;
-      // 10min: every sample is its own bar; 1hour/1day: samples summed per bucket
+      // bucket per granularity; every bucket aggregates to average + min/max
       const bucketOf = (s) => {
         const hh = String(s.hour).padStart(2, "0"), mm = String(s.minute).padStart(2, "0");
         if (gran === "10min") {
@@ -154,11 +156,19 @@
           return { key: s.date + " " + hh + ":" + slot, label: s.date + " " + hh + ":" + slot };
         }
         if (gran === "1hour") return { key: s.date + " " + hh, label: s.date + " " + hh + ":00" };
+        if (gran === "1day") return { key: s.date, label: s.date };
+        if (gran === "1week") {
+          const wd = new Date(s.date + "T12:00:00+01:00").getDay(); // 0=Sun..6=Sat
+          const idx = (wd + 6) % 7; // 0=Mon..6=Sun
+          return { key: "wd" + idx, label: WEEKDAYS[idx] };
+        }
+        if (gran === "1month") return { key: s.date.slice(0, 7), label: s.date.slice(0, 7) };
         return { key: s.date, label: s.date };
       };
       const routes = [...new Set(samples.map(s => s.origin + " -> " + s.destination))];
       const cell = {};
       const buckets = new Set();
+      if (gran === "1week") for (let i = 0; i < 7; i++) buckets.add("wd" + i);
       for (const s of samples) {
         const route = s.origin + " -> " + s.destination;
         const b = bucketOf(s);
@@ -169,6 +179,7 @@
       }
       const keys = [...buckets].sort();
       const labels = keys.map(k => {
+        if (gran === "1week") return WEEKDAYS[Number(k.slice(2))];
         for (const r of Object.values(cell)) if (r[k]) return r[k].label;
         return k;
       });
