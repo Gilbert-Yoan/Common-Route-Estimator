@@ -121,7 +121,7 @@
       // 10min: every sample is its own bar; 1hour/1day: samples summed per bucket
       const bucketOf = (s) => {
         const hh = String(s.hour).padStart(2, "0"), mm = String(s.minute).padStart(2, "0");
-        if (gran === "10min") return { key: s.id, label: s.date + " " + hh + ":" + mm };
+        if (gran === "10min") return { key: s.date + " " + hh + ":" + mm + " #" + s.id, label: s.date + " " + hh + ":" + mm };
         if (gran === "1hour") return { key: s.date + " " + hh, label: hh + ":00" };
         return { key: s.date, label: s.date };
       };
