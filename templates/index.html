@@ -65,11 +65,10 @@
     let chart = null;
 
     // draws a black vertical min->max line with dots at the exact center of
-    // each aggregated bar (1hour/1day); skipped at 10min granularity
+    // each bar, for every granularity
     const minMaxPlugin = {
       id: "minMaxMarkers",
       afterDraw(c) {
-        if (document.getElementById("granSelect").value === "10min") return;
         const y = c.scales.y;
         const ctx = c.ctx;
         c.data.datasets.forEach((ds, di) => {
@@ -150,8 +149,11 @@
       // 10min: every sample is its own bar; 1hour/1day: samples summed per bucket
       const bucketOf = (s) => {
         const hh = String(s.hour).padStart(2, "0"), mm = String(s.minute).padStart(2, "0");
-        if (gran === "10min") return { key: s.date + " " + hh + ":" + mm + " #" + s.id, label: s.date + " " + hh + ":" + mm };
-        if (gran === "1hour") return { key: s.date + " " + hh, label: hh + ":00" };
+        if (gran === "10min") {
+          const slot = String(Math.floor(s.minute / 10) * 10).padStart(2, "0");
+          return { key: s.date + " " + hh + ":" + slot, label: s.date + " " + hh + ":" + slot };
+        }
+        if (gran === "1hour") return { key: s.date + " " + hh, label: s.date + " " + hh + ":00" };
         return { key: s.date, label: s.date };
       };
       const routes = [...new Set(samples.map(s => s.origin + " -> " + s.destination))];
@@ -170,9 +172,9 @@
         for (const r of Object.values(cell)) if (r[k]) return r[k].label;
         return k;
       });
-      // 10min: every sample is its own bar with its own value;
-      // 1hour/1day: bar = average of the bucket, plus min/max dot markers
-      const aggregated = gran !== "10min";
+      // every granularity aggregates its bucket: bar = average travel time;
+      // min/max black markers are drawn by minMaxPlugin (for a single-sample
+      // 10min bucket, average = the value itself and min = max)
       const datasets = [];
       routes.forEach((route, i) => {
         const color = PALETTE[i % PALETTE.length];
@@ -182,8 +184,7 @@
           label: route,
           data: keys.map(k => {
             const c = get(k);
-            if (!c) return null;
-            return Number((aggregated ? c.sum / c.n : c.sum).toFixed(1));
+            return c ? Number((c.sum / c.n).toFixed(1)) : null;
           }),
           backgroundColor: color,
           original: keys.map(k => {
