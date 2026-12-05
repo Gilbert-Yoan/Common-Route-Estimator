@@ -27,7 +27,9 @@ COUNTRY = os.getenv("COUNTRY", "FR")
 
 app = Flask(__name__)
 
-sqlite_db = SqliteDatabase(os.path.join(SCRIPT_DIR, "my_app.db"), autoconnect=False)
+# autoconnect (default) opens/closes the connection per query so the viewer
+# always sees rows committed by the cron script from another process
+sqlite_db = SqliteDatabase(os.path.join(SCRIPT_DIR, "my_app.db"))
 
 
 class BaseModel(Model):
@@ -52,7 +54,6 @@ class GeoCache(BaseModel):
     lon = FloatField()
 
 
-sqlite_db.connect()
 # create_tables is idempotent: safe when the cron script already made the DB,
 # and lets the viewer start on a fresh/empty my_app.db
 sqlite_db.create_tables([TravelHist, GeoCache])
