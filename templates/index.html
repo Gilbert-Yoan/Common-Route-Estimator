@@ -43,13 +43,18 @@
       <div id="weekdayBox"></div>
     </fieldset>
     <fieldset>
-      <legend>Granularity</legend>
-      <select id="granSelect">
-        <option value="10min">10 min by weekday (Mon-Sun)</option>
-        <option value="1hour">1 hour by date</option>
-        <option value="1day">1 day</option>
-        <option value="1week" selected>Day of week (Mon-Sun) - default</option>
-        <option value="1month">1 month</option>
+      <legend>Bucket size</legend>
+      <select id="sizeSelect">
+        <option value="10min">10 minutes</option>
+        <option value="1hour">1 hour</option>
+        <option value="1day" selected>1 day</option>
+      </select>
+    </fieldset>
+    <fieldset>
+      <legend>Group by</legend>
+      <select id="groupSelect">
+        <option value="date">Per date</option>
+        <option value="weekday" selected>Per weekday (Mon-Sun) - default</option>
       </select>
     </fieldset>
     <button id="applyBtn" type="button">Apply filters</button>
@@ -147,31 +152,29 @@
 
     async function refresh() {
       const samples = await (await fetch("/api/samples?" + buildQuery())).json();
-      const gran = document.getElementById("granSelect").value;
-      // bucket per granularity; every bucket aggregates to average + min/max
+      const size = document.getElementById("sizeSelect").value;   // 10min | 1hour | 1day
+      const group = document.getElementById("groupSelect").value; // date | weekday
+      // bucket = (grouping) x (bucket size); every bucket aggregates to average + min/max
       const bucketOf = (s) => {
-        const hh = String(s.hour).padStart(2, "0"), mm = String(s.minute).padStart(2, "0");
-        if (gran === "10min") {
-          // 10-min slot grouped by weekday across the whole selected period
+        const hh = String(s.hour).padStart(2, "0");
+        let timeKey = null, timeLabel = "";
+        if (size === "10min") {
+          const slot = String(Math.floor(s.minute / 10) * 10).padStart(2, "0");
+          timeKey = hh + ":" + slot; timeLabel = " " + timeKey;
+        } else if (size === "1hour") {
+          timeKey = hh; timeLabel = " " + hh + ":00";
+        }
+        if (group === "weekday") {
           const wd = new Date(s.date + "T12:00:00+01:00").getDay();
           const idx = (wd + 6) % 7; // 0=Mon..6=Sun
-          const slot = String(Math.floor(s.minute / 10) * 10).padStart(2, "0");
-          return { key: "wd" + idx + " " + hh + ":" + slot, label: WEEKDAYS[idx] + " " + hh + ":" + slot };
+          return { key: "wd" + idx + (timeKey ? " " + timeKey : ""), label: WEEKDAYS[idx] + timeLabel };
         }
-        if (gran === "1hour") return { key: s.date + " " + hh, label: s.date + " " + hh + ":00" };
-        if (gran === "1day") return { key: s.date, label: s.date };
-        if (gran === "1week") {
-          const wd = new Date(s.date + "T12:00:00+01:00").getDay(); // 0=Sun..6=Sat
-          const idx = (wd + 6) % 7; // 0=Mon..6=Sun
-          return { key: "wd" + idx, label: WEEKDAYS[idx] };
-        }
-        if (gran === "1month") return { key: s.date.slice(0, 7), label: s.date.slice(0, 7) };
-        return { key: s.date, label: s.date };
+        return { key: s.date + (timeKey ? " " + timeKey : ""), label: s.date + timeLabel };
       };
       const routes = [...new Set(samples.map(s => s.origin + " -> " + s.destination))];
       const cell = {};
       const buckets = new Set();
-      if (gran === "1week") for (let i = 0; i < 7; i++) buckets.add("wd" + i);
+      if (group === "weekday" && size === "1day") for (let i = 0; i < 7; i++) buckets.add("wd" + i);
       for (const s of samples) {
         const route = s.origin + " -> " + s.destination;
         const b = bucketOf(s);
@@ -182,8 +185,8 @@
       }
       const keys = [...buckets].sort();
       const labels = keys.map(k => {
-        if (gran === "1week") return WEEKDAYS[Number(k.slice(2))];
         for (const r of Object.values(cell)) if (r[k]) return r[k].label;
+        if (k.startsWith("wd")) return WEEKDAYS[Number(k.slice(2, 3))];
         return k;
       });
       // every granularity aggregates its bucket: bar = average travel time;
