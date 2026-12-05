@@ -45,8 +45,8 @@
     <fieldset>
       <legend>Granularity</legend>
       <select id="granSelect">
-        <option value="10min">10 minutes</option>
-        <option value="1hour">1 hour</option>
+        <option value="10min">10 min by weekday (Mon-Sun)</option>
+        <option value="1hour">1 hour by date</option>
         <option value="1day">1 day</option>
         <option value="1week" selected>Day of week (Mon-Sun) - default</option>
         <option value="1month">1 month</option>
@@ -152,8 +152,11 @@
       const bucketOf = (s) => {
         const hh = String(s.hour).padStart(2, "0"), mm = String(s.minute).padStart(2, "0");
         if (gran === "10min") {
+          // 10-min slot grouped by weekday across the whole selected period
+          const wd = new Date(s.date + "T12:00:00+01:00").getDay();
+          const idx = (wd + 6) % 7; // 0=Mon..6=Sun
           const slot = String(Math.floor(s.minute / 10) * 10).padStart(2, "0");
-          return { key: s.date + " " + hh + ":" + slot, label: s.date + " " + hh + ":" + slot };
+          return { key: "wd" + idx + " " + hh + ":" + slot, label: WEEKDAYS[idx] + " " + hh + ":" + slot };
         }
         if (gran === "1hour") return { key: s.date + " " + hh, label: s.date + " " + hh + ":00" };
         if (gran === "1day") return { key: s.date, label: s.date };
