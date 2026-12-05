@@ -1,0 +1,11 @@
+services:
+  route-viewer:
+    build: .
+    ports:
+      - "5000:5000"
+    volumes:
+      # Live database written by calculateRouteNow.py (cron job)
+      - ./my_app.db:/app/my_app.db
+      # TomTom key + ORIGINS/DESTINATIONS/COUNTRY used for geocoding place names
+      - ./.env:/app/.env:ro
+    restart: unless-stopped

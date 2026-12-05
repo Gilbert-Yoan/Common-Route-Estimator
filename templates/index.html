@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Common Route Estimator - Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; display: flex; height: 100vh; }
+    #sidebar { width: 320px; padding: 12px; overflow-y: auto; border-right: 1px solid #ccc; background: #fafafa; }
+    #map { flex: 1; }
+    #chartBox { margin-top: 16px; }
+    fieldset { margin-bottom: 12px; border: 1px solid #ddd; border-radius: 6px; }
+    legend { font-weight: 600; font-size: 13px; }
+    label { font-size: 13px; margin-right: 6px; }
+    h1 { font-size: 16px; }
+    #status { font-size: 12px; color: #666; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div id="sidebar">
+    <h1>Route Estimator</h1>
+    <fieldset>
+      <legend>Date</legend>
+      <input type="date" id="dateInput">
+      <button id="allDatesBtn" type="button">All dates</button>
+      <div id="dateRange" style="font-size:12px;color:#666"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Day of week</legend>
+      <div id="weekdayBox"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Route</legend>
+      <select id="originSelect"><option value="">All origins</option></select><br><br>
+      <select id="destinationSelect"><option value="">All destinations</option></select>
+    </fieldset>
+    <button id="applyBtn" type="button">Apply filters</button>
+    <div id="status"></div>
+    <div id="chartBox"><canvas id="chart"></canvas></div>
+  </div>
+  <div id="map"></div>
+
+  <script>
+    const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const map = L.map("map").setView([46.6, 2.5], 6);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+    let lineLayer = L.layerGroup().addTo(map);
+    let chart = null;
+
+    const weekdayBox = document.getElementById("weekdayBox");
+    WEEKDAYS.forEach((name, i) => {
+      const label = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.value = i; cb.checked = true;
+      label.appendChild(cb);
+      label.appendChild(document.createTextNode(name));
+      weekdayBox.appendChild(label);
+    });
+
+    function colorFor(mins, min, max) {
+      if (max <= min) return "#2a9d3f";
+      const t = (mins - min) / (max - min);
+      const r = Math.round(42 + t * (222 - 42));
+      const g = Math.round(157 - t * (157 - 48));
+      return `rgb(${r},${g},60)`;
+    }
+
+    function buildQuery() {
+      const params = new URLSearchParams();
+      const date = document.getElementById("dateInput").value;
+      if (date) params.set("date", date);
+      const wd = [...document.querySelectorAll("#weekdayBox input:checked")].map(c => c.value);
+      if (wd.length < 7) params.set("weekdays", wd.join(","));
+      const org = document.getElementById("originSelect").value;
+      const dst = document.getElementById("destinationSelect").value;
+      if (org) params.set("origin", org);
+      if (dst) params.set("destination", dst);
+      return params.toString();
+    }
+
+    async function loadMeta() {
+      const meta = await (await fetch("/api/meta")).json();
+      for (const sel of ["originSelect", "destinationSelect"]) {
+        const el = document.getElementById(sel);
+        const all = sel === "originSelect" ? meta.origins : meta.destinations;
+        for (const v of all) {
+          const opt = document.createElement("option");
+          opt.value = v; opt.textContent = v;
+          el.appendChild(opt);
+        }
+      }
+      document.getElementById("dateRange").textContent =
+        meta.minDate ? `Data from ${meta.minDate} to ${meta.maxDate} (${meta.totalSamples} samples)` : "No data yet";
+      if (meta.minDate) document.getElementById("dateInput").max = meta.maxDate;
+    }
+
+    async function refresh() {
+      const q = buildQuery();
+      const [summary, samples] = await Promise.all([
+        (await fetch("/api/summary?" + q)).json(),
+        (await fetch("/api/samples?" + q)).json()
+      ]);
+      lineLayer.clearLayers();
+      const mins = summary.map(s => s.avgMins);
+      const min = mins.length ? Math.min(...mins) : 0;
+      const max = mins.length ? Math.max(...mins) : 0;
+      const bounds = [];
+      for (const s of summary) {
+        const color = colorFor(s.avgMins, min, max);
+        const line = L.polyline([s.originCoords, s.destinationCoords], { color, weight: 5, opacity: 0.8 });
+        line.bindPopup(
+          `<b>${s.origin} &rarr; ${s.destination}</b><br>` +
+          `avg ${s.avgMins} min (min ${s.minMins}, max ${s.maxMins})<br>` +
+          `${s.count} sample(s)`
+        );
+        line.addTo(lineLayer);
+        const mo = L.circleMarker(s.originCoords, { radius: 5, color }).addTo(lineLayer);
+        mo.bindPopup(s.origin);
+        const md = L.circleMarker(s.destinationCoords, { radius: 5, color }).addTo(lineLayer);
+        md.bindPopup(s.destination);
+        bounds.push(s.originCoords, s.destinationCoords);
+      }
+      if (bounds.length) map.fitBounds(bounds, { padding: [40, 40] });
+      document.getElementById("status").textContent =
+        `${summary.length} route(s), ${samples.length} sample(s) in selection`;
+
+      const datasets = {};
+      for (const s of samples) {
+        const key = `${s.origin} -> ${s.destination}`;
+        (datasets[key] = datasets[key] || []).push({ x: s.departure, y: s.travelTimeMins });
+      }
+      const palette = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf"];
+      const chartData = Object.entries(datasets).map(([key, points], i) => ({
+        label: key,
+        data: points,
+        borderColor: palette[i % palette.length],
+        tension: 0.2
+      }));
+      if (chart) chart.destroy();
+      chart = new Chart(document.getElementById("chart"), {
+        type: "line",
+        data: { datasets: chartData },
+        options: {
+          responsive: true,
+          parsing: { xAxisKey: "x", yAxisKey: "y" },
+          scales: { x: { type: "time", time: { unit: "hour" }, title: { display: true, text: "Departure (Europe/Paris)" } },
+                    y: { title: { display: true, text: "Travel time (min)" } } }
+        }
+      });
+    }
+
+    document.getElementById("applyBtn").addEventListener("click", refresh);
+    document.getElementById("allDatesBtn").addEventListener("click", () => {
+      document.getElementById("dateInput").value = "";
+      refresh();
+    });
+    loadMeta().then(refresh);
+  </script>
+</body>
+</html>
