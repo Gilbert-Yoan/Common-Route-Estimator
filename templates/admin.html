@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Route Estimator - Admin</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; padding: 16px; }
+    h1 { font-size: 18px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 13px; }
+    th, td { border: 1px solid #ddd; padding: 5px 8px; text-align: left; }
+    th { background: #f0f0f0; }
+    button.del { color: #b00; cursor: pointer; }
+    #msg { font-size: 13px; color: #060; margin: 8px 0; }
+    fieldset { margin: 12px 0; max-width: 700px; }
+    select { min-width: 220px; }
+    a.nav { font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>Admin - travel history</h1>
+  <a class="nav" href="/">Back to dashboard</a>
+  <div id="msg"></div>
+
+  <fieldset>
+    <legend>Delete a whole route history</legend>
+    <select id="histOrigin"></select>
+    <select id="histDestination"></select>
+    <button id="histDeleteBtn" type="button">Delete all samples for this route</button>
+  </fieldset>
+
+  <table>
+    <thead>
+      <tr><th>ID</th><th>Origin</th><th>Destination</th><th>Departure (Paris)</th><th>Arrival</th>
+          <th>Travel (min)</th><th>Delay (min)</th><th>Distance (km)</th><th></th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <script>
+    async function loadMeta() {
+      const meta = await (await fetch("/api/meta")).json();
+      const fill = (id, values) => {
+        const el = document.getElementById(id);
+        el.innerHTML = "";
+        for (const v of values) { const o = document.createElement("option"); o.value = v; o.textContent = v; el.appendChild(o); }
+      };
+      fill("histOrigin", meta.origins);
+      fill("histDestination", meta.destinations);
+      document.getElementById("msg").textContent =
+        meta.minDate ? `${meta.totalSamples} samples, ${meta.minDate} to ${meta.maxDate}` : "Database is empty";
+    }
+
+    function fmt(iso) { return iso ? iso.replace("T", " ").slice(0, 16) : ""; }
+
+    async function loadRows() {
+      const rows = await (await fetch("/api/admin/rows")).json();
+      const tbody = document.getElementById("rows");
+      tbody.innerHTML = "";
+      for (const r of rows) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${r.id}</td><td></td><td></td><td>${fmt(r.departure)}</td><td>${fmt(r.arrival)}</td>
+          <td>${r.travelTimeMins}</td><td>${r.delayTimeMins}</td><td>${r.routeLengthKm}</td>`;
+        tr.children[1].textContent = r.origin;
+        tr.children[2].textContent = r.destination;
+        const btn = document.createElement("button");
+        btn.className = "del"; btn.textContent = "Delete";
+        btn.addEventListener("click", async () => {
+          if (!confirm(`Delete sample #${r.id}?`)) return;
+          const res = await (await fetch(`/api/admin/rows/${r.id}`, { method: "DELETE" })).json();
+          document.getElementById("msg").textContent = `Deleted ${res.deleted} row(s)`;
+          loadRows(); loadMeta();
+        });
+        const td = document.createElement("td"); td.appendChild(btn); tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+    }
+
+    document.getElementById("histDeleteBtn").addEventListener("click", async () => {
+      const origin = document.getElementById("histOrigin").value;
+      const destination = document.getElementById("histDestination").value;
+      if (!confirm(`Delete ALL samples for "${origin} -> ${destination}"?`)) return;
+      const res = await (await fetch(`/api/admin/history?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}`, { method: "DELETE" })).json();
+      document.getElementById("msg").textContent = `Deleted ${res.deleted} row(s) for ${res.origin} -> ${res.destination}`;
+      loadRows(); loadMeta();
+    });
+
+    loadMeta().then(loadRows);
+  </script>
+</body>
+</html>
