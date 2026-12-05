@@ -53,7 +53,9 @@ class GeoCache(BaseModel):
 
 
 sqlite_db.connect()
-sqlite_db.create_tables([GeoCache])
+# create_tables is idempotent: safe when the cron script already made the DB,
+# and lets the viewer start on a fresh/empty my_app.db
+sqlite_db.create_tables([TravelHist, GeoCache])
 
 
 def geocode(name):
