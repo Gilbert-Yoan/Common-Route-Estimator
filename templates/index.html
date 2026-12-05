@@ -42,6 +42,14 @@
       <legend>Day of week</legend>
       <div id="weekdayBox"></div>
     </fieldset>
+    <fieldset>
+      <legend>Granularity</legend>
+      <select id="granSelect">
+        <option value="10min">10 minutes</option>
+        <option value="1hour" selected>1 hour</option>
+        <option value="1day">1 day</option>
+      </select>
+    </fieldset>
     <button id="applyBtn" type="button">Apply filters</button>
     <button id="resetBtn" type="button">Reset</button>
     <div id="status"></div>
@@ -109,37 +117,51 @@
 
     async function refresh() {
       const samples = await (await fetch("/api/samples?" + buildQuery())).json();
-      // group by (route, hour): average travel time per hour
-      const hours = [...new Set(samples.map(s => s.hour))].sort((a, b) => a - b);
+      const gran = document.getElementById("granSelect").value;
+      // 10min: every sample is its own bar; 1hour/1day: samples summed per bucket
+      const bucketOf = (s) => {
+        const hh = String(s.hour).padStart(2, "0"), mm = String(s.minute).padStart(2, "0");
+        if (gran === "10min") return { key: s.id, label: s.date + " " + hh + ":" + mm };
+        if (gran === "1hour") return { key: s.date + " " + hh, label: hh + ":00" };
+        return { key: s.date, label: s.date };
+      };
       const routes = [...new Set(samples.map(s => s.origin + " -> " + s.destination))];
       const cell = {};
+      const buckets = new Set();
       for (const s of samples) {
-        const key = s.origin + " -> " + s.destination;
-        (cell[key] = cell[key] || {})[s.hour] = cell[key][s.hour] || { sum: 0, n: 0, min: Infinity, max: -Infinity };
-        const c = cell[key][s.hour];
+        const route = s.origin + " -> " + s.destination;
+        const b = bucketOf(s);
+        buckets.add(b.key);
+        const c = ((cell[route] = cell[route] || {})[b.key] = cell[route]?.[b.key] || { sum: 0, n: 0, min: Infinity, max: -Infinity });
         c.sum += s.travelTimeMins; c.n++; c.min = Math.min(c.min, s.travelTimeMins); c.max = Math.max(c.max, s.travelTimeMins);
+        c.label = b.label;
       }
+      const keys = [...buckets].sort();
+      const labels = keys.map(k => {
+        for (const r of Object.values(cell)) if (r[k]) return r[k].label;
+        return k;
+      });
       const datasets = routes.map((route, i) => ({
         label: route,
-        data: hours.map(h => {
-          const c = (cell[route] || {})[h];
-          return c ? Number((c.sum / c.n).toFixed(1)) : null;
+        data: keys.map(k => {
+          const c = (cell[route] || {})[k];
+          return c ? Number(c.sum.toFixed(1)) : null;
         }),
         backgroundColor: PALETTE[i % PALETTE.length],
-        original: hours.map(h => {
-          const c = (cell[route] || {})[h];
+        original: keys.map(k => {
+          const c = (cell[route] || {})[k];
           return c ? { n: c.n, min: c.min, max: c.max } : null;
         })
       }));
       if (chart) chart.destroy();
       chart = new Chart(document.getElementById("chart"), {
         type: "bar",
-        data: { labels: hours.map(h => String(h).padStart(2, "0") + ":00"), datasets },
+        data: { labels, datasets },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           scales: {
-            x: { stacked: false, title: { display: true, text: "Departure hour (Europe/Paris)" } },
+            x: { stacked: false, title: { display: true, text: "Departure bucket (Europe/Paris)" } },
             y: { title: { display: true, text: "Travel time (min)" } }
           },
           plugins: {
