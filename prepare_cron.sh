@@ -1,15 +1,24 @@
 #!/bin/bash
 
+# Scheduling targets (Europe/Paris local time, every day):
+#   - morning window:   05:00 - 09:00  -> cron hours 5-8
+#   - evening window:   16:00 - 19:00  -> cron hours 16-18
+# CRON_TZ makes cron interpret the schedule in French time regardless of
+# server timezone and DST (Europe/Paris is UTC+1 in winter, UTC+2 in summer).
+SCRIPT_DIR="$( dirname -- "$( readlink -f -- "$0"; )"; )"
+PYTHON_BIN="$( command -v python3 )"
+CRON_LINE="*/10 5-8,16-18 * * * $PYTHON_BIN $SCRIPT_DIR/calculateRouteNow.py >> /tmp/cronlog 2>&1"
+
 # Check if crontab is available
 if ! command -v crontab &> /dev/null; then
     echo "crontab is not installed. Installing cronie..."
-    
+
     # Install cronie package (contains crontab)
     sudo yum install -y cronie
 
     echo "crontab is now installed. Pushing new cron job..."
     #echo new cron into cron file
-    echo "00,10,20,30,40,50 4-6,14-16 * * 1-5 python3 $( dirname -- "$( readlink -f -- "$0"; )"; )/calculateRouteNow.py > /tmp/cronlog 2>&1" > mycron
+    { echo "CRON_TZ=Europe/Paris"; echo "$CRON_LINE"; } > mycron
     #install new cron file
     crontab mycron
     rm mycron
@@ -22,8 +31,7 @@ if ! command -v crontab &> /dev/null; then
 else
     echo "crontab is already installed. Only pushing new cron job"
     #echo new cron into cron file
-    #UTC TIME IMPLIES -2
-    echo "00,10,20,30,40,50 4-6,14-16 * * 1-5 python3 $( dirname -- "$( readlink -f -- "$0"; )"; )/calculateRouteNow.py > /tmp/cronlog 2>&1" > mycron
+    { echo "CRON_TZ=Europe/Paris"; echo "$CRON_LINE"; } > mycron
     #install new cron file
     crontab mycron
     rm mycron
@@ -53,4 +61,4 @@ else
 fi
 
 echo "Installing requirements"
-pip3 install -r $( dirname -- "$( readlink -f -- "$0"; )"; )/requirements.txt
+pip3 install -r "$SCRIPT_DIR/requirements.txt"
