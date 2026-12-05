@@ -58,10 +58,10 @@ def parse_dt(value):
 
 
 def csv_param(name):
-    raw = request.args.get(name)
-    if not raw:
-        return None
-    values = {v.strip() for v in raw.split(",") if v.strip()}
+    # place names contain commas and may have leading/trailing spaces that are
+    # part of the stored value, so values are sent as repeated params
+    # (?origin=A&origin=B) and compared verbatim - no stripping
+    values = {v for v in request.args.getlist(name) if v}
     return values or None
 
 

@@ -102,8 +102,8 @@
       if (wd.length < 7) params.set("weekdays", wd.join(","));
       const org = [...document.getElementById("originSelect").selectedOptions].map(o => o.value);
       const dst = [...document.getElementById("destinationSelect").selectedOptions].map(o => o.value);
-      if (org.length) params.set("origin", org.join(","));
-      if (dst.length) params.set("destination", dst.join(","));
+      org.forEach(v => params.append("origin", v));
+      dst.forEach(v => params.append("destination", v));
       return params.toString();
     }
 
