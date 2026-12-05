@@ -64,6 +64,35 @@
     const PALETTE = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8c564b", "#e377c2"];
     let chart = null;
 
+    // draws a black vertical min->max line with dots at the exact center of
+    // each aggregated bar (1hour/1day); skipped at 10min granularity
+    const minMaxPlugin = {
+      id: "minMaxMarkers",
+      afterDraw(c) {
+        if (document.getElementById("granSelect").value === "10min") return;
+        const y = c.scales.y;
+        const ctx = c.ctx;
+        c.data.datasets.forEach((ds, di) => {
+          if (ds.type !== "bar") return;
+          const meta = c.getDatasetMeta(di);
+          (ds.original || []).forEach((o, i) => {
+            if (!o || ds.data[i] === null || !meta.data[i]) return;
+            const x = meta.data[i].x;
+            const yMin = y.getPixelForValue(o.min);
+            const yMax = y.getPixelForValue(o.max);
+            ctx.save();
+            ctx.strokeStyle = "#000";
+            ctx.fillStyle = "#000";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(x, yMin); ctx.lineTo(x, yMax); ctx.stroke();
+            ctx.beginPath(); ctx.arc(x, yMin, 2.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(x, yMax, 2.5, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+          });
+        });
+      }
+    };
+
     const weekdayBox = document.getElementById("weekdayBox");
     WEEKDAYS.forEach((name, i) => {
       const label = document.createElement("label");
@@ -162,31 +191,17 @@
             return c ? { n: c.n, min: c.min, max: c.max } : null;
           })
         });
-        if (aggregated) {
-          datasets.push({
-            type: "line",
-            label: route + " (min)",
-            data: keys.map(k => { const c = get(k); return c ? c.min : null; }),
-            borderColor: color, backgroundColor: color,
-            pointRadius: 3, pointStyle: "rect", showLine: false,
-            borderDash: [4, 3], borderWidth: 1
-          });
-          datasets.push({
-            type: "line",
-            label: route + " (max)",
-            data: keys.map(k => { const c = get(k); return c ? c.max : null; }),
-            borderColor: color, backgroundColor: color,
-            pointRadius: 3, showLine: false, borderWidth: 1
-          });
-        }
       });
+      // min/max are drawn by the minMaxPlugin below, aligned to each bar center
       if (chart) chart.destroy();
       chart = new Chart(document.getElementById("chart"), {
         type: "bar",
         data: { labels, datasets },
+        plugins: [minMaxPlugin],
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          datasets: { bar: { barPercentage: 0.9, categoryPercentage: 1.0 } },
           scales: {
             x: { stacked: false, title: { display: true, text: "Departure bucket (Europe/Paris)" } },
             y: { title: { display: true, text: "Travel time (min)" } }
@@ -200,10 +215,7 @@
                 }
               }
             },
-            legend: {
-              position: "bottom",
-              labels: { filter: (item) => !item.text.endsWith("(min)") && !item.text.endsWith("(max)") }
-            }
+            legend: { position: "bottom" }
           }
         }
       });
