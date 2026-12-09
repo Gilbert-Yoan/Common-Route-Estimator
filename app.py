@@ -73,10 +73,11 @@ def filter_params():
     raw_weekdays = request.args.get("weekdays")
     if raw_weekdays:
         weekdays = {int(w) for w in raw_weekdays.split(",") if w.strip() != ""}
-    return date_str, start, end, weekdays, csv_param("origin"), csv_param("destination")
+    period = request.args.get("period") or None  # "morning" (00:00-12:00) | "afternoon" (12:00-00:00)
+    return date_str, start, end, weekdays, period, csv_param("origin"), csv_param("destination")
 
 
-def apply_filters(rows, date_str, start, end, weekdays, origins, destinations):
+def apply_filters(rows, date_str, start, end, weekdays, period, origins, destinations):
     out = []
     for row in rows:
         dt = parse_dt(row.departureTime)
@@ -88,6 +89,10 @@ def apply_filters(rows, date_str, start, end, weekdays, origins, destinations):
         if end and day > end:
             continue
         if weekdays and dt.weekday() not in weekdays:
+            continue
+        if period == "morning" and dt.hour >= 12:
+            continue
+        if period == "afternoon" and dt.hour < 12:
             continue
         if origins and row.origin not in origins:
             continue

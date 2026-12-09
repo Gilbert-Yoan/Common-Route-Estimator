@@ -43,6 +43,14 @@
       <div id="weekdayBox"></div>
     </fieldset>
     <fieldset>
+      <legend>Time of day</legend>
+      <select id="periodSelect">
+        <option value="" selected>All day</option>
+        <option value="morning">Morning (00:00-12:00)</option>
+        <option value="afternoon">Afternoon (12:00-00:00)</option>
+      </select>
+    </fieldset>
+    <fieldset>
       <legend>Bucket size</legend>
       <select id="sizeSelect">
         <option value="10min">10 minutes</option>
@@ -143,6 +151,8 @@
       }
       const wd = [...document.querySelectorAll("#weekdayBox input:checked")].map(c => c.value);
       if (wd.length < 7) params.set("weekdays", wd.join(","));
+      const period = document.getElementById("periodSelect").value;
+      if (period) params.set("period", period);
       const org = [...document.getElementById("originSelect").selectedOptions].map(o => o.value);
       const dst = [...document.getElementById("destinationSelect").selectedOptions].map(o => o.value);
       org.forEach(v => params.append("origin", v));
@@ -245,6 +255,7 @@
       document.getElementById("dateInput").value = "";
       document.getElementById("startInput").value = "";
       document.getElementById("endInput").value = "";
+      document.getElementById("periodSelect").value = "";
       document.querySelectorAll("#weekdayBox input").forEach(c => c.checked = true);
       document.querySelectorAll("select[multiple] option").forEach(o => o.selected = true);
       refresh();
