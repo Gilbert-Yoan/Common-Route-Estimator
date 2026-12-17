@@ -114,7 +114,11 @@ def load_routes():
 
 
 def leg_matches(leg, origin, destination, hour):
-    if leg.get("origin") != origin or leg.get("destination") != destination:
+    # compare whitespace-insensitively: values collected before the fix may
+    # carry a leading space from the ";"-separated .env list
+    if leg.get("origin", "").strip() != origin.strip():
+        return False
+    if leg.get("destination", "").strip() != destination.strip():
         return False
     period = leg.get("period")
     if period == "morning" and hour >= 12:

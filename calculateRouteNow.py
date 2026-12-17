@@ -23,8 +23,10 @@ if not env_path:
 load_dotenv(env_path, override=True)
 
 # Define starting and ending places in the same country
-origins = os.getenv("ORIGINS").split(";")
-destinations = os.getenv("DESTINATIONS").split(";")
+# strip each entry: ";"-separated values otherwise keep a leading space,
+# which then mismatches route legs defined without it
+origins = [o.strip() for o in os.getenv("ORIGINS").split(";") if o.strip()]
+destinations = [d.strip() for d in os.getenv("DESTINATIONS").split(";") if d.strip()]
 country = os.getenv("COUNTRY")
 
 # API Key of Tomtom API
