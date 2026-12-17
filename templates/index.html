@@ -106,9 +106,11 @@
       return "#" + ((to(rgb[0]) << 16) | (to(rgb[1]) << 8) | to(rgb[2])).toString(16).padStart(6, "0");
     }
 
+    const norm = (s) => (s || "").trim(); // rows collected before the strip fix keep leading spaces
+
     function primaryDir(routeName) {
       const r = routeDefs.find(r => r.name === routeName);
-      return r && r.legs.length ? r.legs[0].origin + " -> " + r.legs[0].destination : null;
+      return r && r.legs.length ? norm(r.legs[0].origin) + " -> " + norm(r.legs[0].destination) : null;
     }
 
     // draws a black vertical min->max line with dots at the exact center of
@@ -248,7 +250,7 @@
       seriesList.forEach((serKey, i) => {
         const s0 = samples.find(s => seriesOf(s).key === serKey);
         const routeName = s0 ? s0.route : null;
-        const leg = s0.origin + " -> " + s0.destination;
+        const leg = norm(s0.origin) + " -> " + norm(s0.destination);
         const routeIdx = routeName ? routeDefs.findIndex(r => r.name === routeName) : i;
         let color = PALETTE[(routeIdx >= 0 ? routeIdx : i) % PALETTE.length];
         if (routeName && primaryDir(routeName) && leg !== primaryDir(routeName)) {
