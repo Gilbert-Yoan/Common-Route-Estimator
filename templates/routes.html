@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Route Estimator - Routes</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; padding: 16px; max-width: 1100px; }
+    h1 { font-size: 18px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 13px; }
+    th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { background: #f0f0f0; }
+    fieldset { margin-top: 16px; max-width: 760px; }
+    .legRow { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+    select, input[type=text] { font-size: 13px; padding: 3px; }
+    button { cursor: pointer; }
+    #msg { font-size: 13px; color: #060; margin: 8px 0; }
+    .err { color: #b00; }
+    a.nav { font-size: 13px; margin-right: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Routes</h1>
+  <a class="nav" href="/">Dashboard</a>
+  <a class="nav" href="/admin">Admin: database</a>
+  <div id="msg"></div>
+
+  <table>
+    <thead><tr><th>ID</th><th>Name</th><th>Legs (origin &rarr; destination, period)</th><th></th></tr></thead>
+    <tbody id="routeRows"></tbody>
+  </table>
+
+  <fieldset>
+    <legend id="formTitle">Add a route</legend>
+    <input type="hidden" id="editId">
+    <label>Name <input type="text" id="routeName" size="40"></label>
+    <div id="legsBox" style="margin-top:8px"></div>
+    <button type="button" id="addLegBtn">+ Add leg</button>
+    <div style="margin-top:8px">
+      <button type="button" id="saveBtn">Save route</button>
+      <button type="button" id="cancelEditBtn" style="display:none">Cancel edit</button>
+    </div>
+  </fieldset>
+
+  <script>
+    let places = { origins: [], destinations: [] };
+
+    async function loadPlaces() {
+      places = await (await fetch("/api/places")).json();
+    }
+
+    function legRow(leg) {
+      const div = document.createElement("div");
+      div.className = "legRow";
+      const mkSel = (values, selected) => {
+        const sel = document.createElement("select");
+        for (const v of values) {
+          const o = document.createElement("option");
+          o.value = v; o.textContent = v;
+          if (v === selected) o.selected = true;
+          sel.appendChild(o);
+        }
+        const custom = document.createElement("option");
+        custom.value = "__custom__"; custom.textContent = "-- custom --";
+        sel.appendChild(custom);
+        if (selected && !values.includes(selected)) {
+          const o = document.createElement("option");
+          o.value = selected; o.textContent = selected; o.selected = true;
+          sel.appendChild(o);
+        }
+        sel.addEventListener("change", () => {
+          if (sel.value === "__custom__") {
+            const inp = document.createElement("input");
+            inp.type = "text"; inp.size = 30; inp.value = selected || "";
+            sel.replaceWith(inp);
+          }
+        });
+        return sel;
+      };
+      const oSel = mkSel(places.origins, leg ? leg.origin : null);
+      const dSel = mkSel(places.destinations, leg ? leg.destination : null);
+      const pSel = document.createElement("select");
+      [["", "any time"], ["morning", "morning (00-12)"], ["afternoon", "afternoon (12-24)"]].forEach(([v, t]) => {
+        const o = document.createElement("option");
+        o.value = v; o.textContent = t;
+        if (leg && leg.period === v) o.selected = true;
+        pSel.appendChild(o);
+      });
+      const del = document.createElement("button");
+      del.type = "button"; del.textContent = "Remove";
+      del.addEventListener("click", () => div.remove());
+      div.appendChild(oSel); div.appendChild(document.createTextNode(" -> "));
+      div.appendChild(dSel); div.appendChild(pSel); div.appendChild(del);
+      return div;
+    }
+
+    function readLegs() {
+      const legs = [];
+      for (const row of document.querySelectorAll("#legsBox .legRow")) {
+        const ctrls = [...row.querySelectorAll("select, input")];
+        legs.push({ origin: ctrls[0].value, destination: ctrls[1].value, period: ctrls[2].value || null });
+      }
+      return legs;
+    }
+
+    async function loadRoutes() {
+      const routes = await (await fetch("/api/routes")).json();
+      const tbody = document.getElementById("routeRows");
+      tbody.innerHTML = "";
+      for (const r of routes) {
+        const tr = document.createElement("tr");
+        const legsTxt = r.legs.map(l => `${l.origin} -> ${l.destination}${l.period ? " (" + l.period + ")" : ""}`).join("<br>");
+        tr.innerHTML = `<td>${r.id}</td><td></td><td>${legsTxt}</td>`;
+        tr.children[1].textContent = r.name;
+        const td = document.createElement("td");
+        const edit = document.createElement("button");
+        edit.textContent = "Edit";
+        edit.addEventListener("click", () => startEdit(r));
+        const del = document.createElement("button");
+        del.textContent = "Delete";
+        del.addEventListener("click", async () => {
+          if (!confirm(`Delete route "${r.name}"?`)) return;
+          const res = await (await fetch(`/api/routes/${r.id}`, { method: "DELETE" })).json();
+          showMsg(`Deleted route #${res.deleted}`);
+          loadRoutes();
+        });
+        td.appendChild(edit); td.appendChild(del);
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+    }
+
+    function startEdit(r) {
+      document.getElementById("editId").value = r.id;
+      document.getElementById("routeName").value = r.name;
+      document.getElementById("formTitle").textContent = `Edit route #${r.id}`;
+      document.getElementById("cancelEditBtn").style.display = "";
+      const box = document.getElementById("legsBox");
+      box.innerHTML = "";
+      r.legs.forEach(l => box.appendChild(legRow(l)));
+    }
+
+    function resetForm() {
+      document.getElementById("editId").value = "";
+      document.getElementById("routeName").value = "";
+      document.getElementById("formTitle").textContent = "Add a route";
+      document.getElementById("cancelEditBtn").style.display = "none";
+      const box = document.getElementById("legsBox");
+      box.innerHTML = "";
+      box.appendChild(legRow(null));
+    }
+
+    function showMsg(t, isErr) {
+      const m = document.getElementById("msg");
+      m.textContent = t;
+      m.className = isErr ? "err" : "";
+    }
+
+    document.getElementById("addLegBtn").addEventListener("click", () => {
+      document.getElementById("legsBox").appendChild(legRow(null));
+    });
+    document.getElementById("cancelEditBtn").addEventListener("click", resetForm);
+    document.getElementById("saveBtn").addEventListener("click", async () => {
+      const id = document.getElementById("editId").value;
+      const payload = { name: document.getElementById("routeName").value, legs: readLegs() };
+      const res = await fetch(id ? `/api/routes/${id}` : "/api/routes", {
+        method: id ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) { showMsg(data.error || "save failed", true); return; }
+      showMsg(`Saved route "${data.name}"`);
+      resetForm();
+      loadRoutes();
+    });
+
+    loadPlaces().then(() => { resetForm(); loadRoutes(); });
+  </script>
+</body>
+</html>

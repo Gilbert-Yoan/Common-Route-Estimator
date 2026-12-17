@@ -23,13 +23,11 @@
   <div id="sidebar">
     <h1>Route Estimator</h1>
     <a class="nav" href="/admin">Admin: database</a>
+    <a class="nav" href="/routes">Manage routes</a>
     <fieldset>
-      <legend>Origins</legend>
-      <select id="originSelect" multiple></select>
-    </fieldset>
-    <fieldset>
-      <legend>Destinations</legend>
-      <select id="destinationSelect" multiple></select>
+      <legend>Routes (multi-select)</legend>
+      <select id="routeSelect" multiple></select>
+      <div style="font-size:11px;color:#888">defined in routes.json; reverse direction shown in a lighter nuance</div>
     </fieldset>
     <fieldset>
       <legend>Date</legend>
@@ -78,6 +76,19 @@
     const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const PALETTE = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8c564b", "#e377c2"];
     let chart = null;
+    let currentYMax = null; // set by refresh(); used to clamp min/max whiskers
+    let routeDefs = [];     // from /api/meta
+
+    function shade(hex, amt) {
+      const n = parseInt(hex.slice(1), 16);
+      const c = (v) => Math.max(0, Math.min(255, v + amt));
+      return "#" + ((c(n >> 16) << 16) | (c((n >> 8) & 255) << 8) | c(n & 255)).toString(16).padStart(6, "0");
+    }
+
+    function primaryDir(routeName) {
+      const r = routeDefs.find(r => r.name === routeName);
+      return r && r.legs.length ? r.legs[0].origin + " -> " + r.legs[0].destination : null;
+    }
 
     // draws a black vertical min->max line with dots at the exact center of
     // each bar, for every granularity
@@ -93,14 +104,22 @@
             if (!o || ds.data[i] === null || !meta.data[i]) return;
             const x = meta.data[i].x;
             const yMin = y.getPixelForValue(o.min);
-            const yMax = y.getPixelForValue(o.max);
+            const clipped = currentYMax !== null && o.max > currentYMax;
+            const yMax = y.getPixelForValue(clipped ? currentYMax : o.max);
             ctx.save();
             ctx.strokeStyle = "#000";
             ctx.fillStyle = "#000";
             ctx.lineWidth = 1.5;
             ctx.beginPath(); ctx.moveTo(x, yMin); ctx.lineTo(x, yMax); ctx.stroke();
             ctx.beginPath(); ctx.arc(x, yMin, 2.5, 0, Math.PI * 2); ctx.fill();
-            ctx.beginPath(); ctx.arc(x, yMax, 2.5, 0, Math.PI * 2); ctx.fill();
+            if (clipped) {
+              // max exceeds the axis: triangle at the top of the bar
+              ctx.beginPath();
+              ctx.moveTo(x, yMax - 7); ctx.lineTo(x - 5, yMax); ctx.lineTo(x + 5, yMax);
+              ctx.closePath(); ctx.fill();
+            } else {
+              ctx.beginPath(); ctx.arc(x, yMax, 2.5, 0, Math.PI * 2); ctx.fill();
+            }
             ctx.restore();
           });
         });
@@ -128,8 +147,8 @@
 
     async function loadMeta() {
       const meta = await (await fetch("/api/meta")).json();
-      fillMulti(document.getElementById("originSelect"), meta.origins);
-      fillMulti(document.getElementById("destinationSelect"), meta.destinations);
+      routeDefs = meta.routeDefs || [];
+      fillMulti(document.getElementById("routeSelect"), routeDefs.map(r => r.name));
       document.getElementById("dateRange").textContent =
         meta.minDate ? `Data from ${meta.minDate} to ${meta.maxDate} (${meta.totalSamples} samples)` : "No data yet";
       if (meta.minDate) {
@@ -153,10 +172,7 @@
       if (wd.length < 7) params.set("weekdays", wd.join(","));
       const period = document.getElementById("periodSelect").value;
       if (period) params.set("period", period);
-      const org = [...document.getElementById("originSelect").selectedOptions].map(o => o.value);
-      const dst = [...document.getElementById("destinationSelect").selectedOptions].map(o => o.value);
-      org.forEach(v => params.append("origin", v));
-      dst.forEach(v => params.append("destination", v));
+      [...document.getElementById("routeSelect").selectedOptions].forEach(o => params.append("routes", o.value));
       return params.toString();
     }
 
@@ -181,15 +197,20 @@
         }
         return { key: s.date + (timeKey ? " " + timeKey : ""), label: s.date + timeLabel };
       };
-      const routes = [...new Set(samples.map(s => s.origin + " -> " + s.destination))];
+      // series key = route (if any) + leg direction; reverse legs get a lighter nuance
+      const seriesOf = (s) => {
+        const leg = s.origin + " -> " + s.destination;
+        return { key: (s.route ? s.route + " | " : "") + leg, label: (s.route ? s.route + ": " : "") + leg };
+      };
+      const seriesList = [...new Set(samples.map(s => seriesOf(s).key))];
       const cell = {};
       const buckets = new Set();
       if (group === "weekday" && size === "1day") for (let i = 0; i < 7; i++) buckets.add("wd" + i);
       for (const s of samples) {
-        const route = s.origin + " -> " + s.destination;
+        const ser = seriesOf(s);
         const b = bucketOf(s);
         buckets.add(b.key);
-        const c = ((cell[route] = cell[route] || {})[b.key] = cell[route]?.[b.key] || { sum: 0, n: 0, min: Infinity, max: -Infinity });
+        const c = ((cell[ser.key] = cell[ser.key] || {})[b.key] = cell[ser.key]?.[b.key] || { sum: 0, n: 0, min: Infinity, max: -Infinity });
         c.sum += s.travelTimeMins; c.n++; c.min = Math.min(c.min, s.travelTimeMins); c.max = Math.max(c.max, s.travelTimeMins);
         c.label = b.label;
       }
@@ -203,12 +224,19 @@
       // min/max black markers are drawn by minMaxPlugin (for a single-sample
       // 10min bucket, average = the value itself and min = max)
       const datasets = [];
-      routes.forEach((route, i) => {
-        const color = PALETTE[i % PALETTE.length];
-        const get = (k) => (cell[route] || {})[k];
+      seriesList.forEach((serKey, i) => {
+        const s0 = samples.find(s => seriesOf(s).key === serKey);
+        const routeName = s0 ? s0.route : null;
+        const leg = s0.origin + " -> " + s0.destination;
+        const routeIdx = routeName ? routeDefs.findIndex(r => r.name === routeName) : i;
+        let color = PALETTE[(routeIdx >= 0 ? routeIdx : i) % PALETTE.length];
+        if (routeName && primaryDir(routeName) && leg !== primaryDir(routeName)) {
+          color = shade(color, 70); // reverse direction: lighter nuance of the route color
+        }
+        const get = (k) => (cell[serKey] || {})[k];
         datasets.push({
           type: "bar",
-          label: route,
+          label: seriesOf(s0).label,
           data: keys.map(k => {
             const c = get(k);
             return c ? Number((c.sum / c.n).toFixed(1)) : null;
@@ -220,6 +248,10 @@
           })
         });
       });
+      // y-axis scales to the bars (avg), not to outlier max values; whiskers are
+      // clamped at the top by minMaxPlugin, which draws a marker when clipped
+      const maxAvg = Math.max(0, ...datasets.flatMap(d => d.data.filter(v => v !== null)));
+      currentYMax = maxAvg > 0 ? Number((maxAvg * 1.25).toFixed(1)) : null;
       // min/max are drawn by the minMaxPlugin below, aligned to each bar center
       if (chart) chart.destroy();
       chart = new Chart(document.getElementById("chart"), {
@@ -232,7 +264,7 @@
           datasets: { bar: { barPercentage: 0.9, categoryPercentage: 1.0 } },
           scales: {
             x: { stacked: false, title: { display: true, text: "Departure bucket (Europe/Paris)" } },
-            y: { title: { display: true, text: "Travel time (min)" } }
+            y: { title: { display: true, text: "Travel time (min)" }, ...(currentYMax ? { max: currentYMax } : {}) }
           },
           plugins: {
             tooltip: {
@@ -247,7 +279,7 @@
           }
         }
       });
-      document.getElementById("status").textContent = `${samples.length} sample(s), ${routes.length} route(s) in selection`;
+      document.getElementById("status").textContent = `${samples.length} sample(s), ${seriesList.length} series in selection`;
     }
 
     document.getElementById("applyBtn").addEventListener("click", refresh);
@@ -257,7 +289,7 @@
       document.getElementById("endInput").value = "";
       document.getElementById("periodSelect").value = "";
       document.querySelectorAll("#weekdayBox input").forEach(c => c.checked = true);
-      document.querySelectorAll("select[multiple] option").forEach(o => o.selected = true);
+      document.querySelectorAll("#routeSelect option").forEach(o => o.selected = true);
       refresh();
     });
     loadMeta().then(refresh);
